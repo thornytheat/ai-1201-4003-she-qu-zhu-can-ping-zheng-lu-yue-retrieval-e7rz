@@ -1,4 +1,6 @@
 from ..domain import InputError, FulfillmentOptions, is_visible, object_value, rows
+from ..dish_aliases.contracts import AliasIndex
+from ..dish_aliases.service import merge_aliases
 from .contracts import patch_options
 from .selection import choose_source, merge_state, release_readiness, verify_delta_timing
 
@@ -7,7 +9,8 @@ def assemble(current, change, effective=None):
     patch = object_value(change, 'publication patch')
     if not patch:
         raise InputError('publication cannot be empty')
-    supported = {'records','changes','config','rules','holds','signals','exposures','campaigns'}
+    supported = {'records','changes','config','rules','holds','signals','exposures','campaigns',
+                 'aliases','alias_changes'}
     if set(patch) - supported:
         raise InputError('unknown publication fields')
     options = patch_options(current, patch)
@@ -16,14 +19,19 @@ def assemble(current, change, effective=None):
         safe, warnings = verify_delta_timing(effective, rows(patch["changes"], "changes"))
         patch = patch | {"changes":safe}
     updates, feed_notices = merge_state(current, patch)
+    alias_rows, alias_clocks, alias_warnings = merge_aliases(current, patch, effective)
+    updates['aliases'] = alias_rows
+    updates['alias_clocks'] = alias_clocks
     journal = updates | options
-    journal['issues'] = warnings + feed_notices
+    journal['issues'] = warnings + alias_warnings + feed_notices
     return journal
 
 
 def resolve(frame, query):
     records, dispatch_data = choose_source(frame, query)
     visible = tuple(item for item in records if is_visible(item, query.actor))
+    alias_index = AliasIndex.build(frame, query.at, query.actor)
+    dispatch_data['alias_index'] = alias_index
     return FulfillmentOptions(frame.service_revision, visible, dispatch_data, tuple(frame.data.get('issues', ())))
 
 

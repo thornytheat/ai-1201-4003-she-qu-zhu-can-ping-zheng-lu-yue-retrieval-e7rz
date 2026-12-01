@@ -103,4 +103,7 @@ def operating_context(submitted):
     if 'avoid_allergens' in submitted:
         avoid_allergens = submitted['avoid_allergens']
         checked['avoid_allergens'] = classified_labels(avoid_allergens, 'avoid allergens', 24)
+    if 'avoid_aliases' in submitted:
+        avoid_aliases = submitted['avoid_aliases']
+        checked['avoid_aliases'] = classified_labels(avoid_aliases, 'avoid aliases', 32)
     return checked

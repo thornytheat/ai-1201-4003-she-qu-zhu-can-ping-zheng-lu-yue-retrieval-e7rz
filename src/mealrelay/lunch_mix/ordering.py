@@ -9,9 +9,35 @@ def weighted_tags(item):
     return genre | {word for tag in item.record.tags for word in terms(tag)}
 
 
-def choose(query, offers, source, tune, config):
+def is_named(item, query, alias_words):
+    """来单直接点名的菜：查询词（剔除别称叫法后）在菜名上有词面命中。
+
+    仅靠别名召回的菜不属于点名菜，它们只能填补剩余名额，不能把点名菜挤出指引。
+    别称叫法（如“hot bowl”里的 bowl）本身可能也出现在别名菜名中，必须先剔除，
+    否则别名菜会被误判成点名菜。
+    """
+    label_words = set(terms(item.record.label))
+    explicit = set(query.meal_terms) - set(alias_words)
+    return bool(label_words & explicit)
+
+
+def _rank_candidate(identity, candidate, query, words, selected, tune, config):
     penalty = number(config.get('similarity_penalty', .18), 'redundancy penalty', 0, 1)
     urgent_before = integer(config.get('urgent_seconds', 900), 'urgency horizon', 1, 86400)
+    relevant, fresh = tune.values(candidate, query)
+    overlap = max((len(words[identity] & words[used.record.key]) /
+                   max(1, len(words[identity] | words[used.record.key])) for used in selected), default=0)
+    wait = max(0, candidate.record.until-query.at)
+    expiring = max(0, 1 - wait / urgent_before)
+    utility = relevant/(1+relevant) + .2*fresh + .12*expiring - penalty*overlap
+    handoff_basis = candidate.handoff_basis | {'freshness':round(fresh, 5), 'redundancy':round(overlap, 5),
+                                'expires_in':wait, 'group':candidate.record.group}
+    return replace(candidate, score=utility, handoff_basis=handoff_basis)
+
+
+def choose(query, offers, source, tune, config):
+    alias_words = {word for entry in offers
+                   for word in entry.handoff_basis.get('alias_matched', ())}
     remaining = {item.record.key:item for item in offers}
     selected = []
     groups = Counter()
@@ -23,18 +49,13 @@ def choose(query, offers, source, tune, config):
             group = candidate.record.group
             if groups[group] >= tune.diversity:
                 continue
-            relevant, fresh = tune.values(candidate, query)
-            overlap = max((len(words[identity] & words[used.record.key]) /
-                           max(1, len(words[identity] | words[used.record.key])) for used in selected), default=0)
-            wait = max(0, candidate.record.until-query.at)
-            expiring = max(0, 1 - wait / urgent_before)
-            utility = relevant/(1+relevant) + .2*fresh + .12*expiring - penalty*overlap
-            handoff_basis = candidate.handoff_basis | {'freshness':round(fresh, 5), 'redundancy':round(overlap, 5),
-                                        'expires_in':wait, 'group':group}
-            next_batch.append(replace(candidate, score=utility, handoff_basis=handoff_basis))
+            next_batch.append(_rank_candidate(identity, candidate, query, words, selected, tune, config))
         if not next_batch:
             break
-        winner = min(next_batch, key=lambda item:(-item.score,item.record.key))
+        # 只要本批还有点名菜，别名-only 候选就不得参与本轮，避免把点名菜挤出指引。
+        named_batch = [entry for entry in next_batch if is_named(entry, query, alias_words)]
+        contenders = named_batch or next_batch
+        winner = min(contenders, key=lambda item:(-item.score,item.record.key))
         groups[winner.record.group] += 1
         categories.update(words[winner.record.key])
         selected.append(winner)

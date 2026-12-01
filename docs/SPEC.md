@@ -13,6 +13,12 @@
 `POST /publications` 需要 `expected_cursor`、`effective` 和 `patch`。
 `records` 用于全量档案，`changes` 接收包含 `action`、`id`、`at` 的记录级事件。`upsert` 另带 `record`。
 档案记录需要 `id`、`label`，可带 `begin`、`until`、`updated`、`text`、`tags`、`roles` 与 `meta`。
+菜名别称用 `aliases` 全量发布或 `alias_changes` 增量发布（二者不能同时出现）。别称记录需要
+`id`、`name`、非空 `targets`（指向餐品 `id`），可带 `begin`、`until`、`updated`、`roles`。
+增量事件为 `{id, action: upsert|withdraw, at, record?}`，`at` 为事件时钟：时钟不晚于已应用事件的
+迟到旧记录会被隔离，已停用别称不会被旧 upsert 重新启用；`at` 晚于发布 `effective` 的事件同样隔离。
+别称可带 `roles` 限制可见角色；其 `targets` 在查询时还会按调用方对餐品的可见性过滤，专供菜不会经别称外泄。
+来单可在 `context.avoid_aliases` 中声明不吃的别称（id 或叫法原文），命中别称所指的餐品不进入指引。
 发布游标单调递增。SQLite 事务并发比较当前游标。冲突返回 409，运营员可查看 `GET /versions` 后重提。
 回滚请求提供 `expected_cursor`、`generation`、`effective`。回滚产生新游标，保留中间发布历史。
 回执包含游标、来源摘要、原因码、匹配证据和实际业务行动。需要转人工时 `status` 为 `manual-review`。

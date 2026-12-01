@@ -56,3 +56,14 @@ def extra_gate(brief, counter):
     if voucher and voucher not in counter.get('vouchers',[]):
         return 'voucher-family-not-redeemable'
     return ''
+
+
+def alias_avoidance(brief, record_key, alias_index):
+    """来单声明不吃某个别称时，该叫法所指的餐品全部拒绝进指引。"""
+    if alias_index is None:
+        return ''
+    avoided = brief.get('avoid_aliases', [])
+    if not avoided:
+        return ''
+    blocked = alias_index.avoided_targets(avoided, {record_key})
+    return 'avoided-alias' if record_key in blocked else ''

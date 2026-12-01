@@ -17,7 +17,7 @@ def _opening(source, allowed, frame):
 def retrieve(query, source, allowed, frame):
     lookups, parameters = _opening(source,allowed,frame)
     ceiling = integer(parameters.get('budget',40),'recall budget',1,150)
-    choices = ordered(search(query,lookups,parameters))
+    choices = ordered(search(query,lookups,parameters,lookups.dispatch_data.get('alias_index')))
     keys = {candidate.record.key for candidate in choices}
     if len(keys) < len(choices):
         raise InputError('duplicate search candidate')
@@ -26,7 +26,7 @@ def retrieve(query, source, allowed, frame):
 
 def _recall_report(query, source, allowed, frame):
     offering, parameters = _opening(source,allowed,frame)
-    return inspect_recall(query,offering,parameters) | dict(generation=frame.service_revision.generation,
+    return inspect_recall(query,offering,parameters,offering.dispatch_data.get('alias_index')) | dict(generation=frame.service_revision.generation,
                                                            searchable_records=len(offering.records))
 
 
@@ -38,7 +38,11 @@ def index_identity(source, allowed):
 def compare_recall(query, offers):
     words = set(query.meal_terms)
     counts = Counter(trail for item in offers for trail in item.counter_routes)
-    supports = words & {term for item in offers for term in item.handoff_basis.get('matched',())}
+    covered = set()
+    for item in offers:
+        covered.update(item.handoff_basis.get('matched',()))
+        covered.update(item.handoff_basis.get('alias_matched',()))
+    supports = words & covered
     explain = dict(total_terms=len(words),covered_terms=len(supports),unmatched=sorted(words-supports),
                    distinct_routes=len(counts),coverage=len(supports)/len(words) if words else 0.)
     return dict(recall_count=len(offers),channel_counts=dict(counts),term_coverage=explain)
@@ -51,4 +55,5 @@ from dataclasses import replace
 def diagnose(query, source, allowed, frame):
     visible = tuple(allowed)
     trace = _recall_report(query,source,visible,frame)
-    return {**trace, "coverage_profile":inspection_depth(replace(source,records=visible),query)}
+    alias_index = source.dispatch_data.get('alias_index')
+    return {**trace, "coverage_profile":inspection_depth(replace(source,records=visible),query,alias_index)}

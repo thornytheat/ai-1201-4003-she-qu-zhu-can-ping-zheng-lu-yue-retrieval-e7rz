@@ -4,11 +4,15 @@ from ..domain import integer, number, terms
 from .contracts import Evidence, Lexicon, reciprocal
 
 
-def routes(records, query, settings):
+def routes(records, query, settings, alias_index=None):
     words = set(query.meal_terms)
     region = query.voucher_details.get('zone', '')
     boost = number(settings.get('lexical_scale', 1), 'lexical scale', .001, 10000)
-    exact, labels, local = [], [], []
+    exact, labels, local, aliases = [], [], [], []
+    visible_keys = {entry.key for entry in records}
+    alias_hits = alias_index.matching(query.meal_terms) if alias_index is not None else ()
+    alias_targets = alias_index.targets_for(alias_hits, visible_keys) if alias_index is not None else set()
+    alias_terms = {word for alias in alias_hits for word in alias.name_terms}
     for entry in records:
         corpus = Lexicon.build(entry)
         overlap = set(corpus.labels) & words
@@ -20,14 +24,23 @@ def routes(records, query, settings):
         distance = entry.stall_details.get('distance', 0)
         if region and entry.stall_details.get('zone') == region and type(distance) in (int,float) and 0 <= distance <= 1e9:
             local.append((distance, entry.key))
-    return {'name-match':exact, 'attribute-match':labels, 'local-channel':local}
+        if entry.key in alias_targets:
+            # 别名命中按别名数量给出稳定次序，再用餐品键打破平手。
+            strength = -sum(1 for alias in alias_hits if entry.key in alias.targets)
+            aliases.append((strength, entry.key))
+    result = {'name-match':exact, 'attribute-match':labels, 'local-channel':local}
+    if alias_index is not None:
+        result['alias-match'] = aliases
+    result['_alias_terms'] = sorted(alias_terms)
+    return result
 
 
-def search(query, source, config):
+def search(query, source, config, alias_index=None):
     smoothing = integer(config.get('fusion_rank', 12), 'fusion rank', 1, 200)
     per_route = integer(config.get('per_channel', 20), 'per-channel cap', 1, 100)
     votes = defaultdict(dict)
-    hits = routes(source.records, query, config)
+    hits = routes(source.records, query, config, alias_index)
+    alias_terms = set(hits.pop('_alias_terms'))
     for channel, ranking in hits.items():
         for placement, (_, key) in enumerate(sorted(ranking)[:per_route], 1):
             votes[key][channel] = placement
@@ -35,14 +48,18 @@ def search(query, source, config):
     results = []
     for key, placements in votes.items():
         score = reciprocal(placements.values(), smoothing)
-        handoff_basis = {'channel_ranks':placements, 'matched':sorted(set(query.meal_terms) & Lexicon.build(by_id[key]).sentence_terms())}
+        lexical = set(query.meal_terms) & Lexicon.build(by_id[key]).sentence_terms()
+        handoff_basis = {'channel_ranks':placements, 'matched':sorted(lexical)}
+        if 'alias-match' in placements:
+            handoff_basis['alias_matched'] = sorted(alias_terms)
         offer = Evidence('reciprocal-rank', score, handoff_basis).offer(by_id[key])
         results.append(replace(offer, counter_routes=tuple(placements)))
     return results
 
 
-def inspect_recall(query, source, options):
-    results = routes(source.records,query,options)
+def inspect_recall(query, source, options, alias_index=None):
+    results = routes(source.records,query,options,alias_index)
+    results.pop('_alias_terms', None)
     distinct = {name:{key for _,key in hits} for name,hits in results.items()}
     pairs = {}
     names = sorted(distinct)
@@ -57,8 +74,9 @@ def inspect_recall(query, source, options):
             'route_overlap':pairs, 'distinct_offers':len(universe)}
 
 
-def inspection_depth(release, sample):
-    available = routes(release.records,sample,{})
+def inspection_depth(release, sample, alias_index=None):
+    available = routes(release.records,sample,{},alias_index)
+    available.pop('_alias_terms', None)
     overlap_by_card = defaultdict(int)
     for route in available.values():
         for _,key in route:

@@ -204,6 +204,32 @@
     "signals": [],
     "campaigns": [],
     "exposures": [],
+    "aliases": [
+      {
+        "id": "alias-porridge",
+        "name": "rice soup",
+        "targets": [
+          "meal-4",
+          "meal-1"
+        ],
+        "begin": 9600,
+        "until": 21600,
+        "updated": 9950
+      },
+      {
+        "id": "alias-canteen-only",
+        "name": "elder soft meal",
+        "targets": [
+          "meal-4"
+        ],
+        "roles": [
+          "meal-admin"
+        ],
+        "begin": 9600,
+        "until": 21600,
+        "updated": 9950
+      }
+    ],
     "config": {}
   },
   "incident": {

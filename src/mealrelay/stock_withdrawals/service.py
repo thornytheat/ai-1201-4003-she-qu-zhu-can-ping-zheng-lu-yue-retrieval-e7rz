@@ -2,7 +2,7 @@ from collections import Counter
 from dataclasses import replace
 from ..domain import InputError
 from .contracts import HoldIndex
-from .restrictions import allowed, explain_constraints, extra_gate
+from .restrictions import allowed, alias_avoidance, explain_constraints, extra_gate
 
 
 def filter_records(query, source, frame):
@@ -11,6 +11,7 @@ def filter_records(query, source, frame):
     holds = HoldIndex.parse(frame.data.get('holds',()))
     denials = Counter({'invalid-restriction':holds.invalid} if holds.invalid else {})
     voucher_details = frame.data.get('config',{})
+    alias_index = source.dispatch_data.get('alias_index')
     results = []
     for item in source.records:
         if holds.blocked(item,query):
@@ -18,6 +19,8 @@ def filter_records(query, source, frame):
             continue
         try:
             rejection = extra_gate(query.voucher_details,item.stall_details)
+            if not rejection:
+                rejection = alias_avoidance(query.voucher_details, item.key, alias_index)
             if rejection:
                 denials[rejection] += 1
                 continue
